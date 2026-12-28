@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
+	"path/filepath"
 
 	"github.com/aereal/go-http-replay/internal/utils"
 )
 
 // NewReplayOrFetchTransport returns new http.RoundTripper that replays HTTP response local cache.
 // If the cache is not available, do actual request and record the response to local cache.
+// The data directory is created on the first recording if it does not exist.
 func NewReplayOrFetchTransport(dataDir string, httpClient *http.Client) http.RoundTripper {
 	return newReplayHandler(dataDir)(newFetchHandler(dataDir, httpClient)(notHandledTransport))
 }
@@ -32,11 +34,15 @@ func newFetchHandler(dataDir string, httpClient *http.Client) transportHandler {
 			}
 			defer func() { _ = resp.Body.Close() }()
 
+			if mkdirErr := os.MkdirAll(filepath.Clean(dataDir), 0o700); mkdirErr != nil {
+				return next.RoundTrip(withError(req, mkdirErr))
+			}
 			path := utils.BuildReplayFilePath(dataDir, req)
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644) //nolint:gosec // for backward compatibility
 			if err != nil {
 				return next.RoundTrip(withError(req, err))
 			}
+			defer func() { _ = f.Close() }()
 			dump, err := httputil.DumpResponse(resp, true)
 			if err != nil {
 				return next.RoundTrip(withError(req, err))
